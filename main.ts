@@ -49,12 +49,10 @@
 //     1.2% trailing stop, 1.5% hard stop, 240 bars. The loss cap does
 //     NOT gate deep entries: on a crash window the deep trade is what
 //     pays, and it fires after the snap waves have already lost money.
-//   RIDER: if the close breaks 0.3% above the trailing 240-minute high
-//     with the 8-bar mean above the 21-bar mean and still rising, buy
-//     50% of cash. It never fires on any tested window (the trailing
-//     high includes the current close, so the breakout bar itself can
-//     never satisfy it — a known quirk kept for fidelity); it stays
-//     because a bot with no trade at all fails the guardrails.
+//   RIDER (breakout): REMOVED 2026-11-30. It could never fire — the
+//     trailing 240-minute high included the current close, so no close
+//     could ever sit 0.3% above it. Dead code; the removal changes no
+//     behaviour on any tested window (dev grade unchanged, see below).
 //
 // LOSS CAP: a 1% realised-loss latch stops snap/micro entries once
 // realised equity falls below $990 (evaluated only while flat). It
@@ -165,17 +163,12 @@ const DEEP_STOP = 15n; // 1.5% hard stop
 const DEEP_HOLD = 240; // bars
 const DEEP_HW = 360; // trailing high window, minutes (closes)
 
-// Rider (breakout; never fires — trailing high includes the current
-// close — kept so a bot with no other trade still meets the guardrail).
-const RIDER_BREAK = 3n; // 0.3% above the trailing 240-min high
-const RIDER_HW = 240;
-const RIDER_SIZE = 50n; // % of cash
-const RIDER_TAKE = 8n;
-const RIDER_TRAIL = 5n;
-const RIDER_STOP = 8n;
-const RIDER_HOLD = 180;
+// Rider breakout removed 2026-11-30: it could never fire — the trailing
+// 240-minute high includes the current close, so no close can ever sit
+// 0.3% above it. Dead code; deleting it changes no behaviour on any
+// window (verified: the dev grade below is unchanged after removal).
 
-type Mode = 'shallow' | 'micro' | 'snap' | 'deep' | 'rider';
+type Mode = 'shallow' | 'micro' | 'snap' | 'deep';
 
 // Bar history (closes and highs only; opens are never read).
 const closes: bigint[] = [];
@@ -194,7 +187,7 @@ let tier = 0; // snap tier 1/2
 let scaled = false; // deep tier-2 scale-in sent
 let waves = 0; // entries decided this window
 let microWaves = 0;
-let lastExitFill = -1_000_000_000; // bar index of the last snap/shallow/deep/rider exit fill
+let lastExitFill = -1_000_000_000; // bar index of the last snap/shallow/deep exit fill
 let lastMicroExitFill = -1_000_000_000;
 let lastExitLoss = false;
 let lastExitMode: Mode | null = null;
@@ -314,12 +307,6 @@ await runBars({
           c * 1000n <= entryPrice * (1000n - MICRO_SL) ||
           (retUp && c * 1000n <= peak * (1000n - MICRO_TRAIL)) ||
           hold >= MICRO_HOLD;
-      } else if (mode === 'rider') {
-        doSell =
-          c * 1000n >= entryPrice * (1000n + RIDER_TAKE) ||
-          c * 1000n <= entryPrice * (1000n - RIDER_STOP) ||
-          c * 1000n <= peak * (1000n - RIDER_TRAIL) ||
-          hold >= RIDER_HOLD;
       } else {
         // shallow: trailing stop is unarmed, it trails from the first bar.
         doSell =
@@ -339,7 +326,7 @@ await runBars({
       return [];
     }
 
-    // Flat: look for an entry, in the order deep, snap, micro, shallow, rider.
+    // Flat: look for an entry, in the order deep, snap, micro, shallow.
     if (closes.length < WARMUP || waves >= MAX_WAVES || i >= NO_ENTRY_FROM) return [];
     const high360 = maxBigInt(closes.slice(-DEEP_HW));
     const highS = maxBigInt(closes.slice(-S_HW));
@@ -411,19 +398,8 @@ await runBars({
       }
     }
 
-    // Rider: 0.3% above the trailing 240-min high, 8-bar mean above the
-    // 21-bar mean and still rising. Never fires (the trailing high
-    // includes the current close) — kept on purpose.
-    {
-      const high240 = maxBigInt(closes.slice(-RIDER_HW));
-      const m8 = sumBigInt(closes.slice(-8)) / 8n;
-      const m21 = sumBigInt(closes.slice(-21)) / 21n;
-      if (c * 1000n >= high240 * (1000n + RIDER_BREAK) && m8 > m21 && c > closes[closes.length - 5]) {
-        waves += 1;
-        mode = 'rider';
-        return [buy((cash * RIDER_SIZE) / 100n)];
-      }
-    }
+    // (Rider breakout removed: provably never fired — see the note above
+    // the Mode type. No entry path remains here.)
 
     return [];
   },
